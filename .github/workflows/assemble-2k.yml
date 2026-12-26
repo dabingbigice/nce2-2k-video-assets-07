@@ -1,0 +1,52 @@
+name: Assemble 2K lesson chunks
+on:
+  push:
+    branches: [main]
+    paths: ['chunks/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Concatenate chunks into exact original MP4
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, subprocess
+          changed = False
+          if os.path.isdir('chunks'):
+            for lesson in sorted(os.listdir('chunks')):
+              d = os.path.join('chunks', lesson)
+              mf = os.path.join(d, 'manifest.json')
+              if not os.path.isfile(mf):
+                continue
+              m = json.load(open(mf, encoding='utf-8'))
+              parts = m['parts']
+              if not all(os.path.isfile(os.path.join(d, p)) for p in parts):
+                continue
+              target = m['target']
+              os.makedirs(os.path.dirname(target), exist_ok=True)
+              h = hashlib.md5()
+              with open(target, 'wb') as out:
+                for p in parts:
+                  data = open(os.path.join(d, p), 'rb').read()
+                  out.write(data)
+                  h.update(data)
+              assert os.path.getsize(target) == m['size'], f'size mismatch {target}'
+              assert h.hexdigest() == m['md5'], f'md5 mismatch {target}'
+              print('assembled', target, m['size'], m['md5'])
+              shutil.rmtree(d)
+              changed = True
+            if not os.listdir('chunks'):
+              os.rmdir('chunks')
+          subprocess.run(['git', 'config', 'user.name', 'github-actions[bot]'], check=True)
+          subprocess.run(['git', 'config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'], check=True)
+          if subprocess.check_output(['git', 'status', '--porcelain']).strip():
+            subprocess.run(['git', 'add', '-A'], check=True)
+            subprocess.run(['git', 'commit', '-m', 'chore: assemble 2K original videos from verified chunks'], check=True)
+            subprocess.run(['git', 'push'], check=True)
+          else:
+            print('nothing to assemble')
+          PY
